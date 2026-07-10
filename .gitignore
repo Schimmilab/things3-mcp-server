@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.env
+
+# ruvector artifact (auto-generated, not part of the server)
+ruvector.db

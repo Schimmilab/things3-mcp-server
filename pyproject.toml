@@ -1,0 +1,23 @@
+[project]
+name = "things3-mcp-server"
+version = "0.1.0"
+description = "MCP server for Things 3 (macOS) — read and write tasks, lists, areas and projects via AppleScript"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    {name = "Juergen Schilling", email = "juergen_schilling@web.de"}
+]
+dependencies = [
+    "mcp>=1.0.0",
+]
+
+[project.scripts]
+things3-mcp-server = "things3_mcp_server.server:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["things3_mcp_server"]
+package-dir = {"" = "src"}
