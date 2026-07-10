@@ -4,6 +4,7 @@ version = "0.2.1"
 description = "MCP server for Things 3 (macOS) — read and write tasks, lists, areas and projects via AppleScript"
 readme = "README.md"
 requires-python = ">=3.10"
+license = {text = "MIT"}
 authors = [
     {name = "Juergen Schilling", email = "juergen_schilling@web.de"}
 ]
