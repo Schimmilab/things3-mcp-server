@@ -159,7 +159,7 @@ def _parse_todos(raw: str) -> list[dict[str, Any]]:
         if len(parts) < len(_TODO_FIELDS):
             parts += [""] * (len(_TODO_FIELDS) - len(parts))
         item = dict(zip(_TODO_FIELDS, parts))
-        item["tags"] = [t for t in item["tags"].split(",") if t] if item["tags"] else []
+        item["tags"] = [t.strip() for t in item["tags"].split(",") if t.strip()]
         todos.append(item)
     return todos
 
@@ -353,6 +353,60 @@ def list_projects(area: Optional[str] = None) -> list[dict[str, str]]:
     return projects
 
 
+@mcp.tool()
+def get_inbox() -> list[dict[str, Any]]:
+    """List all to-dos currently in the Things 3 "Inbox" (unfiled tasks)."""
+    raw = _run(_todos_script('to dos of list "Inbox"'), "Inbox")
+    return _parse_todos(raw)
+
+
+@mcp.tool()
+def get_todo(todo_id: str) -> Optional[dict[str, Any]]:
+    """Get a single to-do by its Things id. Returns null if it does not exist."""
+    if not todo_id.strip():
+        raise ThingsError("todo_id must not be empty")
+    script = (
+        "on run argv\n"
+        "    set theId to item 1 of argv\n"
+        '    tell application "Things3"\n'
+        "        try\n"
+        "            set theList to {to do id theId}\n"
+        "        on error\n"
+        "            return \"\"\n"
+        "        end try\n"
+        f"{_SERIALIZE}\n"
+        "    end tell\n"
+        "    return out\n"
+        "end run\n"
+        f"{_ASLIB}"
+    )
+    todos = _parse_todos(_run(script, todo_id))
+    return todos[0] if todos else None
+
+
+@mcp.tool()
+def list_tags() -> list[str]:
+    """List all tag names defined in Things 3."""
+    script = (
+        "on run argv\n"
+        '    tell application "Things3"\n'
+        "        set RS to (ASCII character 30)\n"
+        "        set out to \"\"\n"
+        "        repeat with tg in tags\n"
+        "            if out is \"\" then\n"
+        "                set out to name of tg\n"
+        "            else\n"
+        "                set out to out & RS & name of tg\n"
+        "            end if\n"
+        "        end repeat\n"
+        "    end tell\n"
+        "    return out\n"
+        "end run\n"
+    )
+    raw = _run(script)
+    return raw.split(RS) if raw else []
+
+
 # --- Write tools -------------------------------------------------------------
 
 @mcp.tool()
@@ -430,23 +484,26 @@ def create_todo(
     return {"id": new_id}
 
 
-@mcp.tool()
-def complete_todo(query: str) -> dict[str, Any]:
-    """Mark open to-dos as completed by name match.
-
-    Completes every OPEN to-do whose name contains `query`. Returns the list
-    of completed task names — verify it matched what you intended.
-    """
-    if not query.strip():
-        raise ThingsError("query must not be empty")
+def _set_status(status_kw: str, query: str, todo_id: str, exact: bool) -> list[str]:
+    """Set status (completed/canceled) on matching OPEN todos. Returns names."""
+    match_op = "is" if exact else "contains"
     script = (
         "on run argv\n"
-        "    set q to item 1 of argv\n"
+        "    set theId to item 1 of argv\n"
+        "    set q to item 2 of argv\n"
         "    set done to \"\"\n"
         '    tell application "Things3"\n'
-        "        set matched to (to dos whose name contains q and status is open)\n"
+        "        if theId is not \"\" then\n"
+        "            try\n"
+        "                set matched to {to do id theId}\n"
+        "            on error\n"
+        "                return \"\"\n"
+        "            end try\n"
+        "        else\n"
+        f"            set matched to (to dos whose name {match_op} q and status is open)\n"
+        "        end if\n"
         "        repeat with t in matched\n"
-        "            set status of t to completed\n"
+        f"            set status of t to {status_kw}\n"
         "            if done is \"\" then\n"
         "                set done to name of t\n"
         "            else\n"
@@ -457,42 +514,83 @@ def complete_todo(query: str) -> dict[str, Any]:
         "    return done\n"
         "end run\n"
     )
-    raw = _run(script, query, timeout=45)
-    names = raw.split(RS) if raw else []
+    raw = _run(script, todo_id, query, timeout=45)
+    return raw.split(RS) if raw else []
+
+
+@mcp.tool()
+def complete_todo(query: str = "", todo_id: str = "", exact: bool = False) -> dict[str, Any]:
+    """Mark open to-do(s) as completed.
+
+    Target by `todo_id` (exact, safest — e.g. an id returned from create_todo)
+    or by `query` (name match). With exact=False (default) every OPEN to-do
+    whose name *contains* `query` is completed; set exact=True to require an
+    exact name match. Returns the completed task names — check them.
+    """
+    if not query.strip() and not todo_id.strip():
+        raise ThingsError("provide either query or todo_id")
+    names = _set_status("completed", query, todo_id, exact)
     return {"completed": names, "count": len(names)}
 
 
 @mcp.tool()
+def cancel_todo(query: str = "", todo_id: str = "", exact: bool = False) -> dict[str, Any]:
+    """Mark open to-do(s) as canceled (reversible — prefer this over deleting).
+
+    Target by `todo_id` or `query` (same matching rules as complete_todo).
+    Useful e.g. for a rejected purchase decision. Returns canceled task names.
+    """
+    if not query.strip() and not todo_id.strip():
+        raise ThingsError("provide either query or todo_id")
+    names = _set_status("canceled", query, todo_id, exact)
+    return {"canceled": names, "count": len(names)}
+
+
+@mcp.tool()
 def update_todo(
-    query: str,
+    query: str = "",
+    todo_id: str = "",
     tags: str = "",
     when: str = "",
     deadline: str = "",
     move_to_list: str = "",
+    exact: bool = False,
 ) -> dict[str, str]:
-    """Update the first OPEN to-do whose name contains `query`.
+    """Update the first matching OPEN to-do (by `todo_id` or name `query`).
 
     Args:
-        query: Name substring identifying the task.
-        tags: If set, REPLACES the task's tags (comma-separated).
-        when: Reschedule — "today", "tomorrow", "anytime", "someday" or an
-            ISO date "YYYY-MM-DD".
+        query: Name substring (or exact name if exact=True) identifying the task.
+        todo_id: Things id — takes precedence over query, matches exactly.
+        tags: If set, REPLACES the task's tags (comma-separated). Use add_tags
+            to append without dropping existing tags.
+        when: Reschedule — "today", "tomorrow", "anytime", "someday" or ISO date.
         deadline: New deadline (due date) as ISO date "YYYY-MM-DD".
         move_to_list: Move the task to a built-in list (e.g. "Anytime").
+        exact: Require an exact name match instead of a substring match.
 
     Returns {"updated": <task name>} or {"updated": ""} if nothing matched.
     """
-    if not query.strip():
-        raise ThingsError("query must not be empty")
+    if not query.strip() and not todo_id.strip():
+        raise ThingsError("provide either query or todo_id")
+    match_op = "is" if exact else "contains"
     script = (
         "on run argv\n"
-        "    set q to item 1 of argv\n"
-        "    set newTags to item 2 of argv\n"
-        "    set newWhen to item 3 of argv\n"
-        "    set newDeadline to item 4 of argv\n"
-        "    set newList to item 5 of argv\n"
+        "    set theId to item 1 of argv\n"
+        "    set q to item 2 of argv\n"
+        "    set newTags to item 3 of argv\n"
+        "    set newWhen to item 4 of argv\n"
+        "    set newDeadline to item 5 of argv\n"
+        "    set newList to item 6 of argv\n"
         '    tell application "Things3"\n'
-        "        set matched to (to dos whose name contains q and status is open)\n"
+        "        if theId is not \"\" then\n"
+        "            try\n"
+        "                set matched to {to do id theId}\n"
+        "            on error\n"
+        "                return \"\"\n"
+        "            end try\n"
+        "        else\n"
+        f"            set matched to (to dos whose name {match_op} q and status is open)\n"
+        "        end if\n"
         "        if (count of matched) is 0 then return \"\"\n"
         "        set t to item 1 of matched\n"
         "        if newTags is not \"\" then set tag names of t to newTags\n"
@@ -516,7 +614,75 @@ def update_todo(
         "end run\n"
         f"{_ASLIB}"
     )
-    name = _run(script, query, tags, when, deadline, move_to_list)
+    name = _run(script, todo_id, query, tags, when, deadline, move_to_list)
+    return {"updated": name}
+
+
+def _resolve_todo(query: str, todo_id: str, exact: bool) -> Optional[dict[str, Any]]:
+    """Resolve the first matching OPEN todo by id or name. Returns a dict or None."""
+    if todo_id:
+        return get_todo(todo_id)
+    matches = _query_open_by_name(query, exact)
+    return matches[0] if matches else None
+
+
+def _query_open_by_name(query: str, exact: bool) -> list[dict[str, Any]]:
+    match_op = "is" if exact else "contains"
+    raw = _run(
+        _todos_script(f"to dos whose name {match_op} scopeName and status is open"),
+        query,
+        timeout=45,
+    )
+    return _parse_todos(raw)
+
+
+@mcp.tool()
+def add_tags(
+    tags: str,
+    query: str = "",
+    todo_id: str = "",
+    exact: bool = False,
+) -> dict[str, str]:
+    """Append tags to the first matching OPEN to-do WITHOUT removing existing ones.
+
+    Unlike update_todo(tags=...) which replaces the whole tag set, this merges
+    the given tags into the current ones (duplicates skipped).
+
+    Args:
+        tags: Comma-separated tag names to add.
+        query: Name substring (or exact name if exact=True).
+        todo_id: Things id — takes precedence over query.
+        exact: Require an exact name match instead of a substring match.
+
+    Returns {"updated": <task name>} or {"updated": ""} if nothing matched.
+    """
+    if not tags.strip():
+        raise ThingsError("tags must not be empty")
+    if not query.strip() and not todo_id.strip():
+        raise ThingsError("provide either query or todo_id")
+    target = _resolve_todo(query, todo_id, exact)
+    if target is None:
+        return {"updated": ""}
+    existing = target["tags"]
+    additions = [t.strip() for t in tags.split(",") if t.strip()]
+    merged = existing + [t for t in additions if t not in existing]
+    combined = ",".join(merged)
+    script = (
+        "on run argv\n"
+        "    set theId to item 1 of argv\n"
+        "    set combined to item 2 of argv\n"
+        '    tell application "Things3"\n'
+        "        try\n"
+        "            set t to to do id theId\n"
+        "        on error\n"
+        "            return \"\"\n"
+        "        end try\n"
+        "        set tag names of t to combined\n"
+        "        return name of t\n"
+        "    end tell\n"
+        "end run\n"
+    )
+    name = _run(script, target["id"], combined)
     return {"updated": name}
 
 

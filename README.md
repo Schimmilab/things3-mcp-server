@@ -27,13 +27,22 @@ host process (Claude / your terminal).
 |---|---|---|
 | `list_todos(scope_type, scope_name, status)` | read | To-dos in a list / area / project |
 | `get_today()` | read | Everything in the Today list |
+| `get_inbox()` | read | Everything in the Inbox |
 | `get_completed(days)` | read | Recently completed to-dos (Logbook) |
 | `search_todos(query, include_completed)` | read | Find to-dos by name substring |
+| `get_todo(todo_id)` | read | A single to-do by id |
 | `list_areas()` | read | All areas |
 | `list_projects(area)` | read | Projects (optionally within an area) |
+| `list_tags()` | read | All tag names |
 | `create_todo(title, notes, area, project, tags, when, deadline)` | write | Create a to-do |
-| `complete_todo(query)` | write | Complete open to-dos matching a name |
-| `update_todo(query, tags, when, deadline, move_to_list)` | write | Update the first matching open to-do |
+| `complete_todo(query, todo_id, exact)` | write | Complete open to-do(s) by name or id |
+| `cancel_todo(query, todo_id, exact)` | write | Cancel open to-do(s) — reversible, no delete |
+| `update_todo(query, todo_id, tags, when, deadline, move_to_list, exact)` | write | Update the first matching open to-do |
+| `add_tags(tags, query, todo_id, exact)` | write | Append tags without dropping existing ones |
+
+Write tools accept either `todo_id` (exact, safest — e.g. an id from
+`create_todo`) or a name `query` (`exact=True` for an exact match instead of a
+substring).
 
 Todo objects carry: `id`, `name`, `status`, `tags`, `due` (deadline, ISO),
 `when` (scheduled/activation date, ISO), `project`, `area`, `completion` (ISO),
@@ -66,5 +75,6 @@ is exactly the primitive the 48h→Spontankauf transition needs.
 
 - The interactive "Einkäufe ADHS" Shortcut is deliberately **not** wrapped
   (it needs UI dialogs and stays manual).
-- No delete tool by design — completing/cancelling is reversible, deleting is
-  not. Add one later if a real need appears.
+- No delete tool by design — `cancel_todo` (reversible) covers "drop this
+  task" (e.g. a rejected purchase decision); hard deletion is intentionally
+  left out.
