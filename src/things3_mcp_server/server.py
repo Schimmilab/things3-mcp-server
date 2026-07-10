@@ -261,7 +261,7 @@ def search_todos(query: str, include_completed: bool = False) -> list[dict[str, 
         "    set inclComp to item 2 of argv\n"
         '    tell application "Things3"\n'
         "        if inclComp is \"1\" then\n"
-        "            set theList to (to dos whose name contains q)\n"
+        "            set theList to ((to dos whose name contains q) & (to dos of list \"Logbook\" whose name contains q))\n"
         "        else\n"
         "            set theList to (to dos whose name contains q and status is open)\n"
         "        end if\n"

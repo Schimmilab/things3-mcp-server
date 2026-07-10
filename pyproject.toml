@@ -1,6 +1,6 @@
 [project]
 name = "things3-mcp-server"
-version = "0.2.0"
+version = "0.2.1"
 description = "MCP server for Things 3 (macOS) — read and write tasks, lists, areas and projects via AppleScript"
 readme = "README.md"
 requires-python = ">=3.10"
