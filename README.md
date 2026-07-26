@@ -78,3 +78,8 @@ is exactly the primitive the 48h→Spontankauf transition needs.
 - No delete tool by design — `cancel_todo` (reversible) covers "drop this
   task" (e.g. a rejected purchase decision); hard deletion is intentionally
   left out.
+
+## Maintainer
+
+Schimmi — https://schimmilab.de
+Issues und Pull Requests willkommen.
