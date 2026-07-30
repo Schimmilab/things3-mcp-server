@@ -9,7 +9,7 @@ authors = [
     {name = "Juergen Schilling", email = "juergen_schilling@web.de"}
 ]
 dependencies = [
-    "mcp>=1.0.0",
+    "fastmcp>=3,<4",
 ]
 
 [project.scripts]
