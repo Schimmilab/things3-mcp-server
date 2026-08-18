@@ -44,6 +44,36 @@ Write tools accept either `todo_id` (exact, safest — e.g. an id from
 `create_todo`) or a name `query` (`exact=True` for an exact match instead of a
 substring).
 
+### Keeping list responses small
+
+All list-returning read tools (`list_todos`, `get_today`, `get_inbox`,
+`get_completed`, `search_todos`) accept three shaping arguments:
+
+| arg | effect |
+|---|---|
+| `tag="a,b"` | keep only to-dos carrying ANY of these tags (case-insensitive) |
+| `include_notes=False` | drop the `notes` field |
+| `limit=N` | keep at most N to-dos, applied **after** the tag filter |
+
+Defaults are unchanged (`""`, `True`, `0`), so existing calls behave exactly as
+before.
+
+Why this exists — measured against a real Anytime list of 87 to-dos:
+
+```
+list_todos("list", "Anytime")                          55,952 chars
+  + include_notes=False                                18,085 chars   (-68 %)
+  + tag="48h-Liste,Spontankauf"                         4,047 chars   (-93 %)
+```
+
+Two to-dos were being looked for. Notes are the bulk of the payload, and they are
+worth having — just not in an overview. Fetch them per to-do with `get_todo()`.
+
+The tag filter is also a correctness matter, not only a size one: a purchase
+decision is identified by its **tag**, not by its area, and a to-do filed in no
+area at all is the normal case for something captured quickly. Filtering by area
+silently misses those.
+
 ### Removing a deadline
 
 `update_todo(deadline="none")` **removes** an existing deadline. An empty string

@@ -192,6 +192,35 @@ def _query_todos(scope_type: str, scope_name: str, status: str) -> list[dict[str
     return _parse_todos(raw)
 
 
+def _shape(
+    todos: list[dict[str, Any]],
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
+    """Filter/trim a todo list before it goes over the wire.
+
+    Applied in this order: tag filter, limit, notes stripping.
+
+    tag:           comma-separated tag names; a todo matches if it carries ANY
+                   of them (case-insensitive). Empty string = no filtering.
+    include_notes: False drops the `notes` field entirely. Notes are by far the
+                   largest field — on a real 95-todo list they were 72 % of the
+                   payload. Fetch them per todo with get_todo() when needed.
+    limit:         keep at most N todos (0 = all). Applied AFTER the tag filter,
+                   so it never hides matches behind unrelated todos.
+    """
+    out = todos
+    if tag.strip():
+        wanted = {t.strip().casefold() for t in tag.split(",") if t.strip()}
+        out = [t for t in out if wanted & {x.casefold() for x in t.get("tags", [])}]
+    if limit and limit > 0:
+        out = out[:limit]
+    if not include_notes:
+        out = [{k: v for k, v in t.items() if k != "notes"} for t in out]
+    return out
+
+
 # --- Read tools --------------------------------------------------------------
 
 @mcp.tool()
@@ -199,6 +228,9 @@ def list_todos(
     scope_type: str,
     scope_name: str,
     status: str = "open",
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
 ) -> list[dict[str, Any]]:
     """List Things 3 to-dos within one scope.
 
@@ -207,26 +239,61 @@ def list_todos(
         scope_name: Name of the list/area/project. Built-in lists include
             "Inbox", "Today", "Anytime", "Upcoming", "Someday", "Logbook".
         status: Filter — "open" (default), "completed", "canceled" or "any".
+        tag: Only return to-dos carrying ANY of these tags (comma-separated,
+            case-insensitive). Empty = no tag filter. Filter here rather than
+            client-side: the tag, not the area, is what identifies e.g. a
+            purchase decision, and a to-do filed in no area is the normal case.
+        include_notes: False drops the `notes` field. Notes dominate the payload
+            (72 % of a real 95-to-do list) — leave them out for overviews and
+            fetch them per to-do with get_todo() when you actually need them.
+        limit: Return at most N to-dos (0 = all). Applied AFTER the tag filter.
 
     Returns a list of todo objects (id, name, status, tags, due, when,
     project, area, completion, notes).
     """
-    return _query_todos(scope_type, scope_name, status)
+    return _shape(_query_todos(scope_type, scope_name, status), tag, include_notes, limit)
 
 
 @mcp.tool()
-def get_today() -> list[dict[str, Any]]:
-    """List all to-dos currently in the Things 3 "Today" list."""
+def get_today(
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
+    """List all to-dos currently in the Things 3 "Today" list.
+
+    Args:
+        tag: Only return to-dos carrying ANY of these tags (comma-separated,
+            case-insensitive). Empty = no tag filter. Filter here rather than
+            client-side: the tag, not the area, is what identifies e.g. a
+            purchase decision, and a to-do filed in no area is the normal case.
+        include_notes: False drops the `notes` field. Notes dominate the payload
+            (72 % of a real 95-to-do list) — leave them out for overviews and
+            fetch them per to-do with get_todo() when you actually need them.
+        limit: Return at most N to-dos (0 = all). Applied AFTER the tag filter.
+    """
     raw = _run(_todos_script('to dos of list "Today"'), "Today")
-    return _parse_todos(raw)
+    return _shape(_parse_todos(raw), tag, include_notes, limit)
 
 
 @mcp.tool()
-def get_completed(days: int = 30) -> list[dict[str, Any]]:
+def get_completed(
+    days: int = 30,
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
     """List to-dos completed within the last `days` days (from the Logbook).
 
     Useful for syncing finished tasks back into other systems. `days`
     defaults to 30.
+
+    Args:
+        days: Look back this many days.
+        tag: Only return to-dos carrying ANY of these tags (comma-separated,
+            case-insensitive). Empty = no tag filter.
+        include_notes: False drops the `notes` field — notes dominate the payload.
+        limit: Return at most N to-dos (0 = all). Applied AFTER the tag filter.
     """
     if days < 1:
         raise ThingsError("days must be >= 1")
@@ -243,15 +310,29 @@ def get_completed(days: int = 30) -> list[dict[str, Any]]:
         f"{_ASLIB}"
     )
     raw = _run(script, str(days), timeout=60)
-    return _parse_todos(raw)
+    return _shape(_parse_todos(raw), tag, include_notes, limit)
 
 
 @mcp.tool()
-def search_todos(query: str, include_completed: bool = False) -> list[dict[str, Any]]:
+def search_todos(
+    query: str,
+    include_completed: bool = False,
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
     """Search to-dos whose name contains `query` (case-insensitive).
 
     By default only open to-dos are searched; set include_completed=True to
     also search the Logbook.
+
+    Args:
+        query: Name substring to search for.
+        include_completed: Also search the Logbook.
+        tag: Only return to-dos carrying ANY of these tags (comma-separated,
+            case-insensitive). Empty = no tag filter.
+        include_notes: False drops the `notes` field — notes dominate the payload.
+        limit: Return at most N to-dos (0 = all). Applied AFTER the tag filter.
     """
     if not query.strip():
         raise ThingsError("query must not be empty")
@@ -272,7 +353,7 @@ def search_todos(query: str, include_completed: bool = False) -> list[dict[str, 
         f"{_ASLIB}"
     )
     raw = _run(script, query, "1" if include_completed else "0", timeout=45)
-    return _parse_todos(raw)
+    return _shape(_parse_todos(raw), tag, include_notes, limit)
 
 
 @mcp.tool()
@@ -354,10 +435,21 @@ def list_projects(area: Optional[str] = None) -> list[dict[str, str]]:
 
 
 @mcp.tool()
-def get_inbox() -> list[dict[str, Any]]:
-    """List all to-dos currently in the Things 3 "Inbox" (unfiled tasks)."""
+def get_inbox(
+    tag: str = "",
+    include_notes: bool = True,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
+    """List all to-dos currently in the Things 3 "Inbox" (unfiled tasks).
+
+    Args:
+        tag: Only return to-dos carrying ANY of these tags (comma-separated,
+            case-insensitive). Empty = no tag filter.
+        include_notes: False drops the `notes` field — notes dominate the payload.
+        limit: Return at most N to-dos (0 = all). Applied AFTER the tag filter.
+    """
     raw = _run(_todos_script('to dos of list "Inbox"'), "Inbox")
-    return _parse_todos(raw)
+    return _shape(_parse_todos(raw), tag, include_notes, limit)
 
 
 @mcp.tool()
