@@ -565,6 +565,11 @@ def update_todo(
             to append without dropping existing tags.
         when: Reschedule — "today", "tomorrow", "anytime", "someday" or ISO date.
         deadline: New deadline (due date) as ISO date "YYYY-MM-DD".
+            Pass "none" to REMOVE an existing deadline. An empty string
+            leaves the deadline untouched — that is not the same thing.
+            Removing matters because Things puts a to-do back into Today
+            whenever its deadline is due or overdue, regardless of when
+            it is scheduled: a stale deadline silently clogs Today.
         move_to_list: Move the task to a built-in list (e.g. "Anytime").
         exact: Require an exact name match instead of a substring match.
 
@@ -594,7 +599,11 @@ def update_todo(
         "        if (count of matched) is 0 then return \"\"\n"
         "        set t to item 1 of matched\n"
         "        if newTags is not \"\" then set tag names of t to newTags\n"
-        "        if newDeadline is not \"\" then set due date of t to my parseISO(newDeadline)\n"
+        "        if newDeadline is \"none\" then\n"
+        "            delete due date of t\n"
+        "        else if newDeadline is not \"\" then\n"
+        "            set due date of t to my parseISO(newDeadline)\n"
+        "        end if\n"
         "        if newWhen is not \"\" then\n"
         "            if newWhen is \"today\" then\n"
         "                schedule t for (current date)\n"

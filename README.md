@@ -44,6 +44,22 @@ Write tools accept either `todo_id` (exact, safest — e.g. an id from
 `create_todo`) or a name `query` (`exact=True` for an exact match instead of a
 substring).
 
+### Removing a deadline
+
+`update_todo(deadline="none")` **removes** an existing deadline. An empty string
+leaves it untouched — those are different operations, and the distinction matters:
+
+Things shows a to-do in **Today** whenever its deadline is due or overdue,
+*regardless of when the to-do is scheduled*. Rescheduling alone therefore does not
+get a to-do out of Today — a stale deadline from months ago keeps pulling it back,
+silently, and Today stops being a list of what is actually due today.
+
+AppleScript has no `missing value` for this property (`due date` is typed `date`,
+so assigning `missing value` fails with error -1700). The tool uses
+`delete due date of t` instead, which does work — verified against the live app in
+both directions: removing yields `missing value`, and setting an ISO date
+afterwards still works.
+
 Todo objects carry: `id`, `name`, `status`, `tags`, `due` (deadline, ISO),
 `when` (scheduled/activation date, ISO), `project`, `area`, `completion` (ISO),
 `notes`. Dates are `YYYY-MM-DD` strings; `when` accepts `today`, `tomorrow`,
