@@ -646,6 +646,9 @@ def update_todo(
     when: str = "",
     deadline: str = "",
     move_to_list: str = "",
+    name: str = "",
+    notes: str = "",
+    append_notes: str = "",
     exact: bool = False,
 ) -> dict[str, str]:
     """Update the first matching OPEN to-do (by `todo_id` or name `query`).
@@ -663,6 +666,15 @@ def update_todo(
             whenever its deadline is due or overdue, regardless of when
             it is scheduled: a stale deadline silently clogs Today.
         move_to_list: Move the task to a built-in list (e.g. "Anytime").
+        name: New title. Empty leaves it untouched.
+        notes: REPLACES the notes body. ⛔ Use with care — a to-do's notes
+            often carry the whole decision history (why it was bought, what
+            was ruled out, what to check when ordering). Overwriting them
+            silently drops that. Prefer `append_notes` unless you deliberately
+            want to rewrite the body.
+        append_notes: Appends to the existing notes, separated by a blank
+            line. The safe default for adding a finding to an existing task.
+            Ignored if `notes` is also set.
         exact: Require an exact name match instead of a substring match.
 
     Returns {"updated": <task name>} or {"updated": ""} if nothing matched.
@@ -678,6 +690,9 @@ def update_todo(
         "    set newWhen to item 4 of argv\n"
         "    set newDeadline to item 5 of argv\n"
         "    set newList to item 6 of argv\n"
+        "    set newName to item 7 of argv\n"
+        "    set newNotes to item 8 of argv\n"
+        "    set addNotes to item 9 of argv\n"
         '    tell application "Things3"\n'
         "        if theId is not \"\" then\n"
         "            try\n"
@@ -709,14 +724,24 @@ def update_todo(
         "                schedule t for my parseISO(newWhen)\n"
         "            end if\n"
         "        end if\n"
+        "        if newName is not \"\" then set name of t to newName\n"
+        # ⛔ Reihenfolge: `notes` gewinnt gegen `append_notes`. Beides
+        #    gleichzeitig zu setzen waere widerspruechlich, und still das eine
+        #    zu schlucken waere schlimmer als eine klare Vorrangregel.
+        "        if newNotes is not \"\" then\n"
+        "            set notes of t to newNotes\n"
+        "        else if addNotes is not \"\" then\n"
+        "            set notes of t to (notes of t) & return & return & addNotes\n"
+        "        end if\n"
         "        if newList is not \"\" then move t to list newList\n"
         "        return name of t\n"
         "    end tell\n"
         "end run\n"
         f"{_ASLIB}"
     )
-    name = _run(script, todo_id, query, tags, when, deadline, move_to_list)
-    return {"updated": name}
+    updated = _run(script, todo_id, query, tags, when, deadline, move_to_list,
+                   name, notes, append_notes)
+    return {"updated": updated}
 
 
 def _resolve_todo(query: str, todo_id: str, exact: bool) -> Optional[dict[str, Any]]:
