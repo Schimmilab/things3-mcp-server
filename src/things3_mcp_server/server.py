@@ -538,18 +538,29 @@ def create_todo(
         "    set theWhen to item 6 of argv\n"
         "    set theDeadline to item 7 of argv\n"
         '    tell application "Things3"\n'
+        # Container ZUERST validieren, DANN anlegen: schlaegt `exists` erst nach
+        # dem `make new to do` fehl, bleibt ein verwaistes To-Do in der Inbox
+        # zurueck — ein Tippfehler im Area-Namen wuerde also Muell erzeugen.
+        "        if theProject is not \"\" and not (exists project theProject) then error \"Projekt nicht gefunden: \" & theProject\n"
+        "        if theArea is not \"\" and not (exists area theArea) then error \"Area nicht gefunden: \" & theArea\n"
+        "        set newTodo to make new to do with properties {name:theTitle}\n"
+        # ⛔ Zuordnung als PROPERTY, nicht ueber `tell area X / make new to do`.
+        #    Things 3 legt ein To-Do, das innerhalb eines `tell area`- oder
+        #    `tell project`-Blocks erzeugt wird, trotzdem in der INBOX an — die
+        #    Zuordnung geht dabei still verloren, ohne Fehler.
+        #    Am 2026-08-24 fuer beide Container gegengeprueft:
+        #      tell area    + make new to do -> "(KEINE AREA)"
+        #      make new to do + set area of  -> "Kaufentscheidung" ✅
+        #      tell project + make new to do -> "(KEIN PROJEKT)"
+        #      make new to do + set project  -> "things3-mcp-server" ✅
+        #    Folge des Fehlers: Jedes ueber den Skill `kaufentscheidung` (Flow A)
+        #    angelegte Item landete ohne Area und war in Things unter
+        #    "Kaufentscheidung" unsichtbar. Deshalb musste die Dashboard-Abfrage
+        #    am 30.07. auf den TAG umgestellt werden — das war Symptombehandlung.
         "        if theProject is not \"\" then\n"
-        "            if not (exists project theProject) then error \"Projekt nicht gefunden: \" & theProject\n"
-        "            tell project theProject\n"
-        "                set newTodo to make new to do with properties {name:theTitle}\n"
-        "            end tell\n"
+        "            set project of newTodo to project theProject\n"
         "        else if theArea is not \"\" then\n"
-        "            if not (exists area theArea) then error \"Area nicht gefunden: \" & theArea\n"
-        "            tell area theArea\n"
-        "                set newTodo to make new to do with properties {name:theTitle}\n"
-        "            end tell\n"
-        "        else\n"
-        "            set newTodo to make new to do with properties {name:theTitle}\n"
+        "            set area of newTodo to area theArea\n"
         "        end if\n"
         "        if theNotes is not \"\" then set notes of newTodo to theNotes\n"
         "        if theTags is not \"\" then set tag names of newTodo to theTags\n"
