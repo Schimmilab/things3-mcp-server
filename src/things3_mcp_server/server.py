@@ -660,6 +660,8 @@ def update_todo(
     name: str = "",
     notes: str = "",
     append_notes: str = "",
+    area: str = "",
+    project: str = "",
     exact: bool = False,
 ) -> dict[str, str]:
     """Update the first matching OPEN to-do (by `todo_id` or name `query`).
@@ -686,6 +688,11 @@ def update_todo(
         append_notes: Appends to the existing notes, separated by a blank
             line. The safe default for adding a finding to an existing task.
             Ignored if `notes` is also set.
+        area: Move the task into this Area (must exist). Pass "none" to
+            REMOVE the current area. Empty leaves it untouched.
+        project: Move the task into this Project (must exist). Takes
+            precedence over `area`. Pass "none" to REMOVE the current
+            project. Empty leaves it untouched.
         exact: Require an exact name match instead of a substring match.
 
     Returns {"updated": <task name>} or {"updated": ""} if nothing matched.
@@ -704,7 +711,14 @@ def update_todo(
         "    set newName to item 7 of argv\n"
         "    set newNotes to item 8 of argv\n"
         "    set addNotes to item 9 of argv\n"
+        "    set newArea to item 10 of argv\n"
+        "    set newProject to item 11 of argv\n"
         '    tell application "Things3"\n'
+        # Container ZUERST validieren, DANN irgendetwas aendern — sonst
+        # ist die halbe Aenderung schon geschrieben, wenn der Area-Name
+        # ein Tippfehler war. Gleiche Reihenfolge wie in create_todo.
+        "        if newProject is not \"\" and newProject is not \"none\" and not (exists project newProject) then error \"Projekt nicht gefunden: \" & newProject\n"
+        "        if newArea is not \"\" and newArea is not \"none\" and not (exists area newArea) then error \"Area nicht gefunden: \" & newArea\n"
         "        if theId is not \"\" then\n"
         "            try\n"
         "                set matched to {to do id theId}\n"
@@ -744,6 +758,21 @@ def update_todo(
         "        else if addNotes is not \"\" then\n"
         "            set notes of t to (notes of t) & return & return & addNotes\n"
         "        end if\n"
+        # ⛔ Zuordnung als PROPERTY, nicht ueber `tell area X`. Dieselbe
+        #    Falle wie beim Anlegen (create_todo, gegengeprueft 2026-08-24):
+        #    innerhalb eines `tell area`-Blocks geht die Zuordnung still
+        #    verloren. Zum Aufloesen `delete` — dasselbe Muster wie bei
+        #    `delete due date of t` weiter oben; `missing value` wirft hier
+        #    "Can't make missing value into type area" (am Ist geprueft).
+        "        if newProject is \"none\" then\n"
+        "            delete project of t\n"
+        "        else if newProject is not \"\" then\n"
+        "            set project of t to project newProject\n"
+        "        else if newArea is \"none\" then\n"
+        "            delete area of t\n"
+        "        else if newArea is not \"\" then\n"
+        "            set area of t to area newArea\n"
+        "        end if\n"
         "        if newList is not \"\" then move t to list newList\n"
         "        return name of t\n"
         "    end tell\n"
@@ -751,7 +780,7 @@ def update_todo(
         f"{_ASLIB}"
     )
     updated = _run(script, todo_id, query, tags, when, deadline, move_to_list,
-                   name, notes, append_notes)
+                   name, notes, append_notes, area, project)
     return {"updated": updated}
 
 
