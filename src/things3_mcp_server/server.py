@@ -29,7 +29,7 @@ US = "\x1f"  # unit separator — between fields of one record
 RS = "\x1e"  # record separator — between records
 
 VALID_STATUS = {"open", "completed", "canceled", "any"}
-VALID_SCOPE = {"list", "area", "project"}
+VALID_SCOPE = {"list", "area", "project", "tag"}
 
 # --- Reusable AppleScript fragments -----------------------------------------
 
@@ -235,7 +235,7 @@ def list_todos(
     """List Things 3 to-dos within one scope.
 
     Args:
-        scope_type: One of "list", "area", "project".
+        scope_type: One of "list", "area", "project", "tag" (tag = all to-dos carrying that tag, fast; no list scan).
         scope_name: Name of the list/area/project. Built-in lists include
             "Inbox", "Today", "Anytime", "Upcoming", "Someday", "Logbook".
         status: Filter — "open" (default), "completed", "canceled" or "any".
