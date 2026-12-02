@@ -10,10 +10,14 @@ proper tool surface.
 
 ## How it works
 
-All access goes through **AppleScript** (`osascript`), invoked with an
-`on run argv` handler so user-provided values (task titles, notes, tags) are
-passed as real arguments — never interpolated into the script, so there is no
-injection risk. No external Python dependency beyond the MCP SDK; nothing reads
+All access goes through **AppleScript** (`osascript`). The script text is
+piped to `osascript -` on **stdin**, and user-provided values (task titles,
+notes, tags, queries) are passed as separate **argv** elements that an
+`on run argv` handler reads. They are never interpolated into the script text.
+Because the script comes from stdin (`-`), osascript stops option parsing
+there: a value such as `-e` stays a literal argument and cannot turn into an
+osascript option or an extra script line (which was possible with the earlier
+`osascript -e <script> <args>` form). No external Python dependency beyond the MCP SDK; nothing reads
 the Things SQLite database directly, which keeps writes safe and avoids schema
 coupling.
 
@@ -35,14 +39,19 @@ host process (Claude / your terminal).
 | `list_projects(area)` | read | Projects (optionally within an area) |
 | `list_tags()` | read | All tag names |
 | `create_todo(title, notes, area, project, tags, when, deadline)` | write | Create a to-do |
-| `complete_todo(query, todo_id, exact)` | write | Complete open to-do(s) by name or id |
-| `cancel_todo(query, todo_id, exact)` | write | Cancel open to-do(s) — reversible, no delete |
+| `complete_todo(query, todo_id, exact, bulk)` | write | Complete open to-do(s) by name or id |
+| `cancel_todo(query, todo_id, exact, bulk)` | write | Cancel open to-do(s) — reversible, no delete |
 | `update_todo(query, todo_id, tags, when, deadline, move_to_list, exact)` | write | Update the first matching open to-do |
 | `add_tags(tags, query, todo_id, exact)` | write | Append tags without dropping existing ones |
 
 Write tools accept either `todo_id` (exact, safest — e.g. an id from
 `create_todo`) or a name `query` (`exact=True` for an exact match instead of a
 substring).
+
+`complete_todo` / `cancel_todo` with a substring `query` refuse to act when the
+query matches more than one open to-do and return the matches instead; pass
+`todo_id`, `exact=True`, or `bulk=True` (change all matches) to proceed.
+`update_todo(move_to_list=...)` refuses `Trash` / `Papierkorb`.
 
 ### Keeping list responses small
 
