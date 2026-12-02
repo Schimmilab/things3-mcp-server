@@ -1,9 +1,13 @@
 """Things 3 MCP server.
 
 Exposes Things 3 (macOS) tasks, lists, areas and projects as MCP tools.
-All access goes through AppleScript (`osascript`), invoked with an
-`on run argv` handler so that user-provided values are passed as real
-arguments — no string interpolation into the script, no injection risk.
+All access goes through AppleScript (`osascript`). The script text is fed
+to `osascript -` on stdin, and user-provided values are passed as separate
+argv elements read by an `on run argv` handler. User values are never
+interpolated into the script text, and because the script comes from stdin
+(`-`) osascript stops option parsing there, so a value such as "-e" stays a
+literal argument instead of becoming an osascript option or an extra script
+line.
 
 Read tools:  list_todos, get_today, get_completed, list_areas,
              list_projects, search_todos
@@ -30,6 +34,8 @@ RS = "\x1e"  # record separator — between records
 
 VALID_STATUS = {"open", "completed", "canceled", "any"}
 VALID_SCOPE = {"list", "area", "project", "tag"}
+# update_todo(move_to_list=...) must not become a delete path.
+_FORBIDDEN_LISTS = {"trash", "papierkorb"}
 
 # --- Reusable AppleScript fragments -----------------------------------------
 
@@ -125,11 +131,19 @@ class ThingsError(RuntimeError):
 def _run(script: str, *args: str, timeout: int = 30) -> str:
     """Run an AppleScript via osascript, passing args to its `on run argv`.
 
+    The script is passed on stdin (`osascript -`), never via `-e`: osascript
+    keeps parsing options after `-e <script>`, so an argument starting with
+    "-" (e.g. a title "-e") would be read as an option and could append an
+    extra AppleScript line. After `-` every following element is a literal
+    argv item. Passing `input=` also stops the child from inheriting our
+    stdin, which is the MCP stdio channel.
+
     Returns stdout (trailing newline stripped). Raises ThingsError on failure.
     """
     try:
         proc = subprocess.run(
-            ["osascript", "-e", script, *args],
+            ["osascript", "-", *args],
+            input=script,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -621,31 +635,60 @@ def _set_status(status_kw: str, query: str, todo_id: str, exact: bool) -> list[s
     return raw.split(RS) if raw else []
 
 
-@mcp.tool()
-def complete_todo(query: str = "", todo_id: str = "", exact: bool = False) -> dict[str, Any]:
-    """Mark open to-do(s) as completed.
+def _change_status(
+    status_kw: str, query: str, todo_id: str, exact: bool, bulk: bool
+) -> list[str]:
+    """Shared body of complete_todo/cancel_todo with the substring guard.
 
-    Target by `todo_id` (exact, safest — e.g. an id returned from create_todo)
-    or by `query` (name match). With exact=False (default) every OPEN to-do
-    whose name *contains* `query` is completed; set exact=True to require an
-    exact name match. Returns the completed task names — check them.
+    A substring query that hits more than one open to-do is refused unless
+    bulk=True: one vague (or injected) query must not silently close a whole
+    list. With a single hit the change is applied by that to-do's id, so the
+    set that was checked is the set that gets changed.
     """
     if not query.strip() and not todo_id.strip():
         raise ThingsError("provide either query or todo_id")
-    names = _set_status("completed", query, todo_id, exact)
+    if todo_id.strip() or exact or bulk:
+        return _set_status(status_kw, query, todo_id, exact)
+    matches = _query_open_by_name(query, exact=False)
+    if not matches:
+        return []
+    if len(matches) > 1:
+        listing = "; ".join(f"{m['name']} (id {m['id']})" for m in matches)
+        raise ThingsError(
+            f"query {query!r} matches {len(matches)} open to-dos: {listing}. "
+            "Pass todo_id or exact=True to target one, or bulk=True to change all of them."
+        )
+    return _set_status(status_kw, "", matches[0]["id"], False)
+
+
+@mcp.tool()
+def complete_todo(
+    query: str = "", todo_id: str = "", exact: bool = False, bulk: bool = False
+) -> dict[str, Any]:
+    """Mark open to-do(s) as completed.
+
+    Target by `todo_id` (exact, safest — e.g. an id returned from create_todo)
+    or by `query` (name match). With exact=False (default) the query is a
+    substring match; if it matches MORE THAN ONE open to-do the call is
+    refused with the list of matches, unless bulk=True is passed, which then
+    completes all of them. exact=True requires an exact name match.
+    Returns the completed task names — check them.
+    """
+    names = _change_status("completed", query, todo_id, exact, bulk)
     return {"completed": names, "count": len(names)}
 
 
 @mcp.tool()
-def cancel_todo(query: str = "", todo_id: str = "", exact: bool = False) -> dict[str, Any]:
+def cancel_todo(
+    query: str = "", todo_id: str = "", exact: bool = False, bulk: bool = False
+) -> dict[str, Any]:
     """Mark open to-do(s) as canceled (reversible — prefer this over deleting).
 
-    Target by `todo_id` or `query` (same matching rules as complete_todo).
+    Target by `todo_id` or `query` (same matching rules as complete_todo,
+    including the multi-match refusal unless bulk=True).
     Useful e.g. for a rejected purchase decision. Returns canceled task names.
     """
-    if not query.strip() and not todo_id.strip():
-        raise ThingsError("provide either query or todo_id")
-    names = _set_status("canceled", query, todo_id, exact)
+    names = _change_status("canceled", query, todo_id, exact, bulk)
     return {"canceled": names, "count": len(names)}
 
 
@@ -679,6 +722,7 @@ def update_todo(
             whenever its deadline is due or overdue, regardless of when
             it is scheduled: a stale deadline silently clogs Today.
         move_to_list: Move the task to a built-in list (e.g. "Anytime").
+            "Trash" / "Papierkorb" is refused: use cancel_todo instead.
         name: New title. Empty leaves it untouched.
         notes: REPLACES the notes body. ⛔ Use with care — a to-do's notes
             often carry the whole decision history (why it was bought, what
@@ -699,6 +743,10 @@ def update_todo(
     """
     if not query.strip() and not todo_id.strip():
         raise ThingsError("provide either query or todo_id")
+    if move_to_list.strip().casefold() in _FORBIDDEN_LISTS:
+        raise ThingsError(
+            f"move_to_list={move_to_list!r} is not allowed; use cancel_todo to drop a to-do"
+        )
     match_op = "is" if exact else "contains"
     script = (
         "on run argv\n"

@@ -12,6 +12,9 @@ dependencies = [
     "fastmcp>=3,<4",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [project.scripts]
 things3-mcp-server = "things3_mcp_server.server:main"
 
